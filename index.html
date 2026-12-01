@@ -1,0 +1,1243 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fakturácia</title>
+<!--
+  FAKTURÁCIA – cloudový variant (Supabase) – jeden súbor
+  Dáta sú v cloude (Supabase), takže sú dostupné z viacerých zariadení po prihlásení.
+
+  ===== NASTAVENIE SUPABASE (jednorazovo) =====
+  1. https://supabase.com → otvor svoj projekt (alebo New project).
+  2. SQL Editor → New query → vlož a spusti tento skript:
+
+     create table if not exists public.companies (
+       id text primary key,
+       user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+       data jsonb not null, updated_at timestamptz not null default now());
+     create table if not exists public.contacts (
+       id text primary key,
+       user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+       data jsonb not null, updated_at timestamptz not null default now());
+     create table if not exists public.invoices (
+       id text primary key,
+       user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+       data jsonb not null, updated_at timestamptz not null default now());
+     alter table public.companies enable row level security;
+     alter table public.contacts  enable row level security;
+     alter table public.invoices  enable row level security;
+     create policy "own_companies" on public.companies for all using (user_id = auth.uid()) with check (user_id = auth.uid());
+     create policy "own_contacts"  on public.contacts  for all using (user_id = auth.uid()) with check (user_id = auth.uid());
+     create policy "own_invoices"  on public.invoices  for all using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+  3. Authentication → Providers → Email: nech je zapnuté. Pre pohodlie vypni
+     „Confirm email" (potom sa prihlásiš hneď po registrácii).
+  4. Project Settings → API → skopíruj „Project URL" a „anon public" (publishable) kľúč
+     a vlož ich nižšie do SUPABASE_URL a SUPABASE_ANON_KEY (v <script>).
+  5. Otvor súbor, zaregistruj sa (e-mail + heslo) a prihlás sa.
+
+  PRENOS DÁT zo starej (lokálnej) verzie: v starej appke Firmy → Zálohovanie →
+  Stiahnuť zálohu (JSON). Tu po prihlásení Firmy → Zálohovanie → Obnoviť zo zálohy
+  → vyber JSON. Dáta sa nahrajú do cloudu.
+
+  INÉ ZARIADENIA: otvor tento istý súbor (alebo nasaď na web) a prihlás sa rovnakým
+  účtom — dáta tam budú.
+-->
+<style>
+  :root{
+    --bg:#f4f7fa; --surface:#ffffff; --surface-2:#fafcfe;
+    --ink:#1f2d3d; --muted:#6b7c8f; --faint:#9aa9b8;
+    --line:#e6ecf1; --line-strong:#d4dde6;
+    --dark:#2c3e50; --dark-2:#34495e;
+    --brand:#1c7ed6; --brand-d:#1862ab;
+    --cta:#e8770c; --cta-d:#cf6708;
+    --paid:#2f9e44; --paid-bg:#e9f7ef;
+    --unpaid:#e8870c; --unpaid-bg:#fff4e6;
+    --over:#e03131; --over-bg:#fff0f0;
+    --draft:#1c7ed6; --draft-bg:#e7f1fc;
+    --radius:10px; --shadow:0 1px 2px rgba(20,40,60,.06),0 4px 14px rgba(20,40,60,.06);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{font-family:'Segoe UI',system-ui,-apple-system,Roboto,Tahoma,sans-serif;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+  a{color:var(--brand);text-decoration:none}
+  button{font-family:inherit}
+  input,select,textarea{font-family:inherit;font-size:14px}
+
+  .app-topbar{background:var(--surface);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:20px;padding:0 22px;height:58px;position:sticky;top:0;z-index:40;flex-wrap:wrap}
+  .brand{font-weight:700;font-size:16px;color:var(--dark);letter-spacing:-.2px;display:flex;align-items:center;gap:8px}
+  .brand .dot{width:10px;height:10px;border-radius:3px;background:var(--cta);display:inline-block}
+  .nav{display:flex;gap:4px;margin-left:6px}
+  .nav button{background:none;border:none;cursor:pointer;color:var(--muted);font-size:14px;font-weight:600;padding:8px 12px;border-radius:7px}
+  .nav button:hover{background:#eef3f7;color:var(--ink)}
+  .nav button.active{color:var(--brand);background:#e9f2fb}
+  .topbar-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .switcher{display:flex;align-items:center;gap:7px}
+  .switcher label{font-size:11px;color:var(--faint);font-weight:600;text-transform:uppercase;letter-spacing:.3px}
+  .switcher select{padding:7px 10px;border:1px solid var(--line-strong);border-radius:8px;background:#fff;color:var(--ink);font-weight:600;max-width:200px}
+
+  .btn{border:none;cursor:pointer;border-radius:8px;font-weight:600;font-size:13.5px;padding:9px 15px;color:#fff;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+  .btn:disabled{opacity:.55;cursor:default}
+  .btn-cta{background:var(--cta)} .btn-cta:hover{background:var(--cta-d)}
+  .btn-brand{background:var(--brand)} .btn-brand:hover{background:var(--brand-d)}
+  .btn-dark{background:var(--dark)} .btn-dark:hover{background:var(--dark-2)}
+  .btn-ghost{background:#eef3f7;color:var(--ink)} .btn-ghost:hover{background:#e2eaf1}
+  .btn-danger{background:#e03131} .btn-danger:hover{background:#c92a2a}
+  .btn-sm{padding:6px 11px;font-size:12.5px;border-radius:7px}
+  .btn-line{background:#fff;border:1px solid var(--line-strong);color:var(--ink)} .btn-line:hover{background:#f5f8fb}
+
+  .app-main{max-width:1180px;margin:0 auto;padding:24px 22px 60px}
+  .view{display:none} .view.active{display:block}
+
+  .page-head{display:flex;align-items:center;gap:14px;margin-bottom:18px;flex-wrap:wrap}
+  .page-head h1{font-size:22px;margin:0;letter-spacing:-.4px}
+  .page-head .spacer{flex:1}
+  .scope-note{font-size:12px;color:var(--muted);background:#eef3f7;padding:4px 10px;border-radius:20px}
+
+  .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+  .field-inline{display:flex;flex-direction:column;gap:3px}
+  .field-inline label{font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.3px}
+  .control{padding:8px 11px;border:1px solid var(--line-strong);border-radius:8px;background:#fff;color:var(--ink);min-width:150px}
+  .control:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(28,126,214,.12)}
+  .search{flex:1;min-width:200px}
+
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:22px}
+  .tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px 16px 14px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+  .tile .lab{font-size:12px;color:var(--muted);font-weight:600;margin-bottom:8px}
+  .tile .amt{font-size:23px;font-weight:700;letter-spacing:-.5px}
+  .tile .cnt{font-size:12px;color:var(--faint);margin-top:3px}
+  .tile .bar{position:absolute;left:0;top:0;bottom:0;width:4px}
+  .tile.t-total .bar{background:var(--dark)}
+  .tile.t-paid .bar{background:var(--paid)} .tile.t-paid .amt{color:var(--paid)}
+  .tile.t-unpaid .bar{background:var(--unpaid)} .tile.t-unpaid .amt{color:var(--unpaid)}
+  .tile.t-over .bar{background:var(--over)} .tile.t-over .amt{color:var(--over)}
+  .tile.t-draft .bar{background:var(--draft)} .tile.t-draft .amt{color:var(--draft)}
+
+  .dash-grid{display:grid;grid-template-columns:300px 1fr;gap:18px;align-items:start}
+  @media(max-width:820px){.dash-grid{grid-template-columns:1fr}}
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+  .panel-h{padding:14px 18px;border-bottom:1px solid var(--line);font-weight:700;font-size:14px}
+  .panel-b{padding:18px}
+  .donut-wrap{display:flex;flex-direction:column;align-items:center;gap:14px}
+  .legend{width:100%;display:flex;flex-direction:column;gap:8px}
+  .legend-row{display:flex;align-items:center;gap:9px;font-size:13px}
+  .legend-row .nm{color:var(--muted)} .legend-row .vl{margin-left:auto;font-weight:600}
+  .dot-i{width:9px;height:9px;border-radius:50%;display:inline-block}
+
+  .table-wrap{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:auto}
+  table.grid{width:100%;border-collapse:collapse}
+  table.grid th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);padding:12px 14px;border-bottom:1px solid var(--line);background:var(--surface-2);font-weight:700;white-space:nowrap}
+  table.grid td{padding:13px 14px;border-bottom:1px solid var(--line);vertical-align:middle}
+  table.grid tr:last-child td{border-bottom:none}
+  table.grid tbody tr:hover{background:#f7fafc}
+  .num-link{font-weight:700;color:var(--brand);cursor:pointer}
+  .num-link:hover{text-decoration:underline}
+  .cust{color:var(--ink);font-weight:600}
+  .amt-cell{font-weight:700;text-align:right;white-space:nowrap}
+  .amt-neg{color:var(--over)}
+  .t-right{text-align:right}
+  .pill-co{font-size:11px;color:var(--muted);background:#eef3f7;padding:2px 8px;border-radius:20px;white-space:nowrap}
+
+  .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px;white-space:nowrap}
+  .badge::before{content:"";width:8px;height:8px;border-radius:50%}
+  .b-paid{background:var(--paid-bg);color:#1e6b2f} .b-paid::before{background:var(--paid)}
+  .b-unpaid{background:var(--unpaid-bg);color:#9a5a05} .b-unpaid::before{background:var(--unpaid)}
+  .b-over{background:var(--over-bg);color:#a51d1d} .b-over::before{background:var(--over)}
+  .b-draft{background:var(--draft-bg);color:#15579e} .b-draft::before{background:var(--draft)}
+
+  .row-actions{display:flex;gap:3px;justify-content:flex-end}
+  .ico-btn{background:none;border:none;cursor:pointer;width:30px;height:30px;border-radius:7px;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;font-size:15px}
+  .ico-btn:hover{background:#eef3f7;color:var(--brand)}
+  .ico-btn.danger:hover{background:var(--over-bg);color:var(--over)}
+
+  .empty{padding:54px 20px;text-align:center;color:var(--muted)}
+  .empty .big{font-size:40px;margin-bottom:10px}
+  .empty h3{margin:0 0 6px;color:var(--ink);font-size:16px}
+
+  .form-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:22px;max-width:720px}
+  .form-card.wide{max-width:920px}
+  .fg{display:flex;flex-direction:column;gap:5px;margin-bottom:14px}
+  .fg label{font-size:12px;font-weight:600;color:var(--muted)}
+  .fg input,.fg textarea,.fg select{padding:9px 11px;border:1px solid var(--line-strong);border-radius:8px;background:#fff;color:var(--ink);width:100%}
+  .fg input:focus,.fg textarea:focus,.fg select:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(28,126,214,.12)}
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+  @media(max-width:640px){.grid-2{grid-template-columns:1fr}}
+  .section-label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--faint);font-weight:700;margin:18px 0 10px;border-top:1px solid var(--line);padding-top:16px}
+  .section-label:first-child{border-top:none;padding-top:0;margin-top:0}
+  .img-prev{max-height:70px;max-width:200px;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff;margin-top:6px}
+  .imgclear{background:none;border:none;color:var(--over);cursor:pointer;font-size:12px;font-weight:600;padding:2px 0;margin-top:4px;display:block}
+  .imgclear:hover{text-decoration:underline}
+  .imgbusy{font-size:12px;color:var(--muted);margin-top:6px;display:none}
+
+  .co-card{display:flex;align-items:center;gap:14px;padding:14px 16px;border-bottom:1px solid var(--line)}
+  .co-card:last-child{border-bottom:none}
+  .co-logo{width:54px;height:40px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:6px;background:#fff;flex-shrink:0;overflow:hidden}
+  .co-logo img{max-width:100%;max-height:100%;object-fit:contain}
+  .co-logo .ph{font-size:9px;color:var(--faint)}
+  .co-meta{flex:1;min-width:0}
+  .co-meta .nm{font-weight:700}
+  .co-meta .sub{font-size:12px;color:var(--muted)}
+  .active-tag{font-size:11px;font-weight:700;color:var(--paid);background:var(--paid-bg);padding:3px 9px;border-radius:20px}
+
+  #view-editor.active{display:flex;gap:0;min-height:calc(100vh - 58px)}
+  #editor-form{width:380px;flex-shrink:0;background:var(--dark);color:#fff;padding:18px;overflow-y:auto;display:flex;flex-direction:column;gap:13px;max-height:calc(100vh - 58px)}
+  #editor-form h2{margin:0;font-size:16px;border-bottom:1px solid #4a637d;padding-bottom:9px}
+  #editor-form .ef-back{background:none;border:none;color:#aebfce;cursor:pointer;font-size:13px;padding:0;text-align:left;margin-bottom:-4px}
+  #editor-form .ef-back:hover{color:#fff}
+  .ef-group{display:flex;flex-direction:column;gap:4px}
+  .ef-group label{font-size:11px;color:#bdc3c7}
+  .ef-group input,.ef-group textarea,.ef-group select{padding:8px;border-radius:6px;border:1px solid #34495e;background:#34495e;color:#fff;width:100%}
+  .ef-group input:focus,.ef-group select:focus,.ef-group textarea:focus{outline:none;border-color:var(--brand)}
+  .ef-divider{border-top:1px solid #4a637d;margin:4px 0}
+  .ef-item{background:#34495e;padding:10px;border-radius:7px;border-left:3px solid var(--brand)}
+  .ef-item h4{margin:0 0 6px;font-size:11px;opacity:.7}
+  .ef-row{display:flex;gap:6px}
+  .ef-box{border:1px dashed #4a637d;padding:10px;border-radius:7px}
+  .ef-credit{border:1px dashed #c0392b;padding:10px;border-radius:7px;display:none}
+  .ef-credit .ttl{color:#e74c3c;font-weight:700;font-size:12px}
+  .ef-check{display:flex;align-items:center;gap:9px}
+  .ef-check input{width:auto}
+  .ef-actions{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+  .ef-company{background:#1f2c3a;border:1px solid #3a546e;border-radius:7px;padding:10px}
+  .ef-company label{color:#f1c40f;font-weight:bold}
+
+  .preview-area{flex:1;padding:30px;overflow-y:auto;background:#525659;display:flex;justify-content:center;max-height:calc(100vh - 58px)}
+
+  .invoice-box{width:210mm;min-height:297mm;background:#fff;padding:40px;box-shadow:0 0 15px rgba(0,0,0,.5);box-sizing:border-box;position:relative;color:#333;font-size:13px}
+  .iv-header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:40px}
+  .logo-container{width:150px;height:80px;display:flex;align-items:center;justify-content:flex-start}
+  .logo-img{max-width:100%;max-height:100%;object-fit:contain;display:none}
+  .logo-placeholder-text{color:#ccc;border:1px dashed #ccc;width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:10px}
+  .invoice-title{text-align:right}
+  .invoice-title h1{margin:0;font-size:20px;color:#000;text-transform:uppercase}
+  .iv-cols{display:flex;justify-content:space-between;margin-bottom:30px}
+  .iv-col{width:48%}
+  .invoice-box h3{font-size:14px;text-transform:uppercase;margin-bottom:10px;border-bottom:1px solid #ddd;padding-bottom:5px}
+  .invoice-box p{margin:2px 0;line-height:1.4}
+  .dates .row{display:flex;justify-content:space-between;margin-bottom:5px;border-bottom:1px dotted #eee;padding-bottom:2px}
+  .payment-box{background:#f9f9f9;padding:15px;border:1px solid #eee;margin-top:20px;border-radius:4px}
+  .payment-row{margin-bottom:5px;font-size:12px}
+  .big-sum{font-weight:bold;font-size:15px;margin-top:10px;color:#000}
+  .invoice-box table.iv-items{width:100%;border-collapse:collapse;margin-top:30px;margin-bottom:20px}
+  .invoice-box table.iv-items th{text-align:left;border-bottom:2px solid #ddd;padding:10px 5px;font-size:11px;text-transform:uppercase;background:#fafafa}
+  .invoice-box table.iv-items td{padding:10px 5px;border-bottom:1px solid #eee;vertical-align:top}
+  .text-right{text-align:right}
+  .credit-note-info{display:none;background:#fdf3f2;border:1px solid #f0c5c0;border-left:3px solid #c0392b;border-radius:4px;padding:12px 15px;margin-top:10px;margin-bottom:5px;font-size:12px;color:#333}
+  .total-bar{background:#eee;padding:10px 20px;display:flex;justify-content:space-between;font-weight:bold;font-size:16px;margin-top:20px}
+  .vat-note{margin-top:10px;font-style:italic;font-size:12px;display:none;color:#555}
+  .signature-section{margin-top:50px;text-align:right;padding-right:20px}
+  .signature-box{display:inline-block;text-align:center;position:relative}
+  .signature-img{max-width:180px;max-height:100px;display:none;margin-bottom:-15px;position:relative;z-index:10}
+  .signature-line{border-top:1px solid #333;width:180px}
+  .iv-footer{margin-top:80px;font-size:10px;color:#888;text-align:center;border-top:1px solid #eee;padding-top:10px}
+
+  #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);opacity:0;transition:.25s;background:var(--ink);color:#fff;padding:11px 18px;border-radius:9px;font-size:13.5px;font-weight:600;z-index:120;box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none;max-width:90vw}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  #toast.err{background:#c92a2a}
+
+  #login-overlay{position:fixed;inset:0;background:linear-gradient(160deg,#2c3e50,#1c2c3a);display:flex;align-items:center;justify-content:center;z-index:100;padding:20px}
+  .login-card{background:#fff;border-radius:14px;padding:34px 30px;width:100%;max-width:380px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+  .login-card .lbrand{font-size:20px;font-weight:700;color:var(--dark);display:flex;align-items:center;gap:8px;margin-bottom:4px}
+  .login-card .lbrand .dot{width:10px;height:10px;border-radius:3px;background:var(--cta);display:inline-block}
+  .login-card .sub{color:var(--muted);font-size:13px;margin-bottom:22px}
+  .login-card .fg{margin-bottom:14px}
+  .login-card .btn{width:100%;justify-content:center;margin-top:4px}
+  .login-switch{margin-top:16px;font-size:13px;text-align:center;color:var(--muted)}
+  .login-switch a{cursor:pointer;font-weight:600;color:var(--brand)}
+  .login-err{background:var(--over-bg);color:#a51d1d;border:1px solid #f3c0c0;border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:14px;display:none}
+  .login-config{background:#fff8e6;color:#8a6300;border:1px solid #f0d99a;border-radius:8px;padding:12px;font-size:12.5px;line-height:1.5;margin-bottom:16px;display:none}
+
+  @media print{
+    @page{margin:0;size:auto}
+    html,body{background:#fff !important;height:auto !important}
+    .no-print{display:none !important}
+    #editor-form{display:none !important}
+    .app-main{max-width:100%;margin:0;padding:0;height:auto !important}
+    #view-editor.active{display:block;min-height:0 !important;height:auto !important}
+    .preview-area{display:block !important;padding:0;background:#fff;max-height:none !important;height:auto !important;overflow:visible}
+    .invoice-box{box-shadow:none !important;margin:0 !important;width:100% !important;max-width:100% !important;min-height:0 !important;padding:14mm 16mm !important}
+    .iv-footer{margin-top:30px !important}
+    .signature-section{margin-top:30px !important}
+    *{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}
+  }
+</style>
+</head>
+<body>
+
+<div id="login-overlay">
+  <div class="login-card">
+    <div class="lbrand"><span class="dot"></span> Fakturácia</div>
+    <div class="sub" id="login-sub">Prihlás sa do svojho účtu</div>
+    <div class="login-config" id="login-config"></div>
+    <div class="login-err" id="login-err"></div>
+    <div class="fg"><label>E-mail</label><input type="email" id="login-email" autocomplete="username" placeholder="meno@email.sk"></div>
+    <div class="fg"><label>Heslo</label><input type="password" id="login-password" autocomplete="current-password" placeholder="••••••••"></div>
+    <button class="btn btn-dark" id="login-btn">Prihlásiť sa</button>
+    <div class="login-switch" id="login-switch">Nemáš účet? <a id="login-toggle">Zaregistruj sa</a></div>
+  </div>
+</div>
+
+<div class="app-topbar no-print" id="app-topbar" style="display:none">
+  <div class="brand"><span class="dot"></span> Fakturácia</div>
+  <div class="nav" id="nav">
+    <button data-view="dashboard">Prehľad</button>
+    <button data-view="invoices">Faktúry</button>
+    <button data-view="contacts">Kontakty</button>
+    <button data-view="companies">Firmy</button>
+  </div>
+  <div class="topbar-right">
+    <div class="switcher">
+      <label>Firma</label>
+      <select id="company-switcher"></select>
+    </div>
+    <span class="user-chip" id="user-chip" style="font-size:12.5px;color:var(--muted);max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+    <button class="btn btn-cta btn-sm" id="new-invoice-btn">＋ Vystaviť faktúru</button>
+    <button class="btn btn-line btn-sm" id="logout-btn">Odhlásiť</button>
+  </div>
+</div>
+
+<div class="app-main" id="app-main" style="display:none">
+
+  <!-- DASHBOARD -->
+  <section class="view" id="view-dashboard">
+    <div class="page-head">
+      <h1>Prehľad</h1>
+      <span class="scope-note" id="dash-scope"></span>
+      <div class="spacer"></div>
+      <div class="field-inline">
+        <label>Obdobie</label>
+        <select class="control" id="dash-period">
+          <option value="year">Tento rok</option>
+          <option value="month">Tento mesiac</option>
+          <option value="lastyear">Minulý rok</option>
+          <option value="all">Všetko</option>
+        </select>
+      </div>
+    </div>
+    <div class="tiles" id="dash-tiles"></div>
+    <div class="dash-grid">
+      <div class="panel">
+        <div class="panel-h">Rozdelenie podľa stavu</div>
+        <div class="panel-b"><div class="donut-wrap"><svg id="donut" width="180" height="180" viewBox="0 0 180 180"></svg><div class="legend" id="donut-legend"></div></div></div>
+      </div>
+      <div class="panel">
+        <div class="panel-h">Po splatnosti</div>
+        <div class="panel-b" id="overdue-list" style="padding:0"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- INVOICES -->
+  <section class="view" id="view-invoices">
+    <div class="page-head">
+      <h1>Vystavené faktúry</h1>
+      <span class="scope-note" id="list-scope"></span>
+      <div class="spacer"></div>
+      <button class="btn btn-cta" id="new-invoice-btn-2">＋ Vystaviť faktúru</button>
+    </div>
+    <div class="toolbar">
+      <input class="control search" id="flt-search" placeholder="Hľadať číslo alebo odberateľa…">
+      <select class="control" id="flt-period">
+        <option value="year">Tento rok</option><option value="month">Tento mesiac</option>
+        <option value="lastyear">Minulý rok</option><option value="all">Všetko</option>
+      </select>
+      <select class="control" id="flt-status">
+        <option value="all">Všetky stavy</option><option value="paid">Zaplatené</option>
+        <option value="unpaid">Nezaplatené</option><option value="overdue">Po splatnosti</option><option value="draft">Návrh</option>
+      </select>
+      <select class="control" id="flt-customer"><option value="all">Všetci odberatelia</option></select>
+    </div>
+    <div class="table-wrap" id="list-wrap"></div>
+  </section>
+
+  <!-- CONTACTS -->
+  <section class="view" id="view-contacts">
+    <div class="page-head"><h1>Kontakty</h1><div class="spacer"></div><button class="btn btn-brand" id="new-contact-btn">＋ Nový kontakt</button></div>
+    <div id="contact-editor" style="display:none;margin-bottom:18px">
+      <div class="form-card">
+        <div class="section-label" id="contact-form-title">Nový kontakt</div>
+        <div class="fg"><label>Názov / Meno</label><input id="ct-name" placeholder="Napr. T.P.D. TRANSPORT, s.r.o."></div>
+        <div class="fg"><label>Adresa (viac riadkov)</label><textarea id="ct-addr" rows="2" placeholder="Ulica 1&#10;920 01 Mesto"></textarea></div>
+        <div class="grid-2">
+          <div class="fg"><label>IČO</label><input id="ct-ico"></div>
+          <div class="fg"><label>IČ DPH</label><input id="ct-icdph"></div>
+        </div>
+        <div class="grid-2">
+          <div class="fg"><label>E-mail</label><input id="ct-email"></div>
+          <div class="fg"><label>IBAN (na vrátenie pri dobropise)</label><input id="ct-iban"></div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:6px">
+          <button class="btn btn-brand" id="ct-save">Uložiť kontakt</button>
+          <button class="btn btn-ghost" id="ct-cancel">Zrušiť</button>
+        </div>
+      </div>
+    </div>
+    <div class="table-wrap" id="contacts-wrap"></div>
+  </section>
+
+  <!-- COMPANIES -->
+  <section class="view" id="view-companies">
+    <div class="page-head"><h1>Firmy</h1><div class="spacer"></div><button class="btn btn-brand" id="new-company-btn">＋ Nová firma</button></div>
+
+    <div id="company-editor" style="display:none;margin-bottom:18px">
+      <div class="form-card wide">
+        <div class="section-label" id="company-form-title">Nová firma</div>
+        <div class="fg"><label>Názov / Meno (dodávateľ na faktúre)</label><input id="co-name"></div>
+        <div class="grid-2">
+          <div class="fg"><label>Adresa, riadok 1</label><input id="co-addr1"></div>
+          <div class="fg"><label>Adresa, riadok 2</label><input id="co-addr2"></div>
+        </div>
+        <div class="grid-2">
+          <div class="fg"><label>IČO</label><input id="co-ico"></div>
+          <div class="fg"><label>DIČ</label><input id="co-dic"></div>
+        </div>
+        <div class="grid-2">
+          <div class="fg"><label>IČ DPH</label><input id="co-icdph"></div>
+          <div class="fg"><label>Poznámka pod IČ DPH</label><input id="co-note" placeholder="napr. IČ DPH registrácia podľa § 7a"></div>
+        </div>
+        <div class="grid-2">
+          <div class="fg"><label>E-mail (text na faktúre)</label><input id="co-email"></div>
+          <div class="fg"><label>Web (text na faktúre)</label><input id="co-web"></div>
+        </div>
+        <div class="fg"><label>Zápis v obchodnom registri (oddiel, vložka) — len pri obch. spoločnostiach</label><input id="co-orsr" placeholder="Obchodný register Okresného súdu Trnava, oddiel: Sro, vložka č. 57725/T"></div>
+        <div class="section-label">Platba a číslovanie</div>
+        <div class="grid-2">
+          <div class="fg"><label>IBAN</label><input id="co-iban"></div>
+          <div class="fg"><label>SWIFT / BIC</label><input id="co-swift"></div>
+        </div>
+        <div class="grid-2">
+          <div class="fg"><label>Splatnosť (počet dní)</label><input type="number" id="co-duedays" min="0"></div>
+          <div class="fg"><label>Predpona čísla faktúry (nepovinné)</label><input id="co-prefix" placeholder="napr. NOV- (pre Novion); prázdne = len rok"></div>
+        </div>
+        <div class="section-label">Logo a pečiatka / podpis</div>
+        <div class="grid-2">
+          <div class="fg"><label>Logo firmy</label><input type="file" id="co-logo" accept="image/*"><img class="img-prev" id="co-logo-prev" style="display:none"><button type="button" class="imgclear" id="co-logo-clear" style="display:none">✕ Odstrániť logo</button><div class="imgbusy" id="co-logo-busy">Spracúvam obrázok…</div></div>
+          <div class="fg"><label>Pečiatka a podpis</label><input type="file" id="co-sig" accept="image/*"><img class="img-prev" id="co-sig-prev" style="display:none"><button type="button" class="imgclear" id="co-sig-clear" style="display:none">✕ Odstrániť pečiatku</button><div class="imgbusy" id="co-sig-busy">Spracúvam obrázok…</div></div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:10px">
+          <button class="btn btn-brand" id="co-save">Uložiť firmu</button>
+          <button class="btn btn-ghost" id="co-cancel">Zrušiť</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="table-wrap" id="companies-wrap" style="margin-bottom:22px"></div>
+
+    <div class="form-card">
+      <div class="section-label">Zálohovanie dát</div>
+      <p style="color:var(--muted);font-size:13px;margin-top:0">Dáta sú uložené iba v tomto prehliadači. Pravidelne si stiahni zálohu — chráni ťa pri vyčistení prehliadača alebo prechode na iný počítač.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-dark" id="btn-export">⬇ Stiahnuť zálohu (JSON)</button>
+        <button class="btn btn-line" id="btn-import-trigger">⬆ Obnoviť zo zálohy</button>
+        <input type="file" id="file-import" accept="application/json,.json" style="display:none">
+      </div>
+    </div>
+  </section>
+
+  <!-- EDITOR -->
+  <section class="view" id="view-editor">
+    <div id="editor-form">
+      <button class="ef-back" id="ed-back">‹ Späť na zoznam</button>
+      <h2 id="ed-heading">Nová faktúra</h2>
+
+      <div class="ef-company">
+        <div class="ef-group"><label>Vystavuje firma</label><select id="inp-company"></select></div>
+      </div>
+
+      <div class="ef-group">
+        <label style="color:#f1c40f;font-weight:bold">Typ dokladu</label>
+        <select id="inp-doc-type">
+          <option value="FAKTÚRA">Ostrá Faktúra</option>
+          <option value="ZÁLOHOVÁ FAKTÚRA">Zálohová faktúra</option>
+          <option value="DOBROPIS">Dobropis (opravná faktúra)</option>
+        </select>
+      </div>
+      <div class="ef-group"><label>Stav</label>
+        <select id="inp-status"><option value="unpaid">Nezaplatená</option><option value="paid">Zaplatená</option><option value="draft">Návrh</option></select>
+      </div>
+
+      <div class="ef-divider"></div>
+
+      <div class="ef-group"><label>Odberateľ z kontaktov</label><select id="ed-contact"><option value="">— vybrať uložený kontakt —</option></select></div>
+      <div class="ef-group"><label>Číslo faktúry / VS</label><input type="text" id="inp-invoice-no"></div>
+
+      <div class="ef-box">
+        <div class="ef-group"><label>Dátum vystavenia</label><input type="date" id="inp-date-issue"></div>
+        <div class="ef-group" id="grp-date-delivery" style="margin-top:8px"><label>Dátum dodania</label><input type="date" id="inp-date-delivery"></div>
+        <div class="ef-group" style="margin-top:8px"><label>Dátum splatnosti</label><input type="date" id="inp-date-due"></div>
+      </div>
+
+      <div class="ef-credit" id="grp-credit">
+        <div class="ttl">ÚDAJE DOBROPISU</div>
+        <div class="ef-group" style="margin-top:8px"><label>Číslo pôvodnej faktúry</label><input type="text" id="inp-orig-no" placeholder="napr. 20260012"></div>
+        <div class="ef-group" style="margin-top:8px"><label>Dátum pôvodnej faktúry</label><input type="date" id="inp-orig-date"></div>
+        <div class="ef-group" style="margin-top:8px"><label>Dôvod dobropisu (predvoľba)</label>
+          <select id="sel-reason">
+            <option value="Storno rezervácie">Storno rezervácie</option>
+            <option value="Čiastočné vrátenie platby">Čiastočné vrátenie platby</option>
+            <option value="Skrátenie pobytu">Skrátenie pobytu</option>
+            <option value="Oprava nesprávne fakturovanej sumy">Oprava nesprávne fakturovanej sumy</option>
+            <option value="Dodatočne poskytnutá zľava">Dodatočne poskytnutá zľava</option>
+            <option value="__custom">Iné (vlastný text)…</option>
+          </select>
+        </div>
+        <div class="ef-group" style="margin-top:8px"><label>Dôvod dobropisu (text na doklade)</label><input type="text" id="inp-reason" value="Storno rezervácie"></div>
+        <div class="ef-group" style="margin-top:8px"><label>IBAN odberateľa na vrátenie (nepovinné)</label><input type="text" id="inp-customer-iban" placeholder="SK…"></div>
+      </div>
+
+      <div class="ef-group"><label>Odberateľ (Firma + Adresa)</label><textarea id="inp-client-full" rows="3"></textarea></div>
+      <div class="ef-row">
+        <div class="ef-group" style="flex:1"><label>IČO</label><input type="text" id="inp-client-ico" placeholder="IČO"></div>
+        <div class="ef-group" style="flex:1"><label>IČ DPH</label><input type="text" id="inp-client-icdph" placeholder="IČ DPH"></div>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="ed-save-contact" style="align-self:flex-start">＋ Uložiť odberateľa do kontaktov</button>
+
+      <div class="ef-divider"></div>
+      <label style="color:#bdc3c7;font-size:12px">POLOŽKY FAKTÚRY</label>
+
+      <div class="ef-item"><h4>1. Položka</h4>
+        <input type="text" id="item-1-name" placeholder="Názov" style="margin-bottom:5px">
+        <input type="text" id="item-1-desc" placeholder="Popis" style="margin-bottom:5px;font-size:11px">
+        <div class="ef-row"><input type="number" id="item-1-price" placeholder="Cena" step="0.01"><input type="number" id="item-1-qty" placeholder="Mn." step="0.01" style="width:60px"><input type="text" id="item-1-unit" placeholder="MJ" style="width:55px"></div>
+      </div>
+      <div class="ef-item"><h4>2. Položka (voliteľné)</h4>
+        <input type="text" id="item-2-name" placeholder="Názov" style="margin-bottom:5px">
+        <input type="text" id="item-2-desc" placeholder="Popis" style="margin-bottom:5px;font-size:11px">
+        <div class="ef-row"><input type="number" id="item-2-price" placeholder="Cena" step="0.01"><input type="number" id="item-2-qty" placeholder="Mn." step="0.01" style="width:60px"><input type="text" id="item-2-unit" placeholder="MJ" style="width:55px"></div>
+      </div>
+      <div class="ef-item"><h4>3. Položka (voliteľné)</h4>
+        <input type="text" id="item-3-name" placeholder="Názov" style="margin-bottom:5px">
+        <input type="text" id="item-3-desc" placeholder="Popis" style="margin-bottom:5px;font-size:11px">
+        <div class="ef-row"><input type="number" id="item-3-price" placeholder="Cena" step="0.01"><input type="number" id="item-3-qty" placeholder="Mn." step="0.01" style="width:60px"><input type="text" id="item-3-unit" placeholder="MJ" style="width:55px"></div>
+      </div>
+
+      <div class="ef-group"><label style="color:#2ecc71">Spôsob úhrady</label>
+        <select id="inp-payment-method">
+          <option value="Bankový prevod">Bankový prevod</option>
+          <option value="Platba cez Booking.com">Platba cez Booking.com</option>
+          <option value="Platba cez Airbnb">Platba cez Airbnb</option>
+          <option value="Hotovosť">Hotovosť</option>
+        </select>
+      </div>
+      <div class="ef-check"><input type="checkbox" id="inp-vat-reverse"><label for="inp-vat-reverse" style="color:#fff">Prenesenie daňovej povinnosti</label></div>
+
+      <div class="ef-actions">
+        <button class="btn btn-brand" id="btn-convert" style="display:none;background:#e67e22">⚡ Preklopiť na Faktúru</button>
+        <button class="btn" id="btn-credit" style="display:none;background:#c0392b">↩️ Vytvoriť dobropis</button>
+        <button class="btn btn-cta" id="btn-save-invoice">💾 Uložiť faktúru</button>
+        <button class="btn" id="btn-print" style="background:#27ae60;color:#fff">🖨️ Tlačiť / Uložiť PDF</button>
+      </div>
+    </div>
+
+    <div class="preview-area">
+      <div class="invoice-box">
+        <div class="iv-header">
+          <div class="logo-container"><img id="logo-img" class="logo-img" src="" alt="Logo"><div id="logo-placeholder" class="logo-placeholder-text">Miesto pre LOGO</div></div>
+          <div class="invoice-title"><h1 id="out-title">FAKTÚRA</h1></div>
+        </div>
+        <div class="iv-cols">
+          <div class="iv-col">
+            <h3>DODÁVATEĽ</h3>
+            <p><strong id="out-co-name"></strong></p>
+            <p id="out-co-addr1"></p>
+            <p id="out-co-addr2"></p>
+            <p style="margin-top:5px;color:#555;" id="out-co-idline"></p>
+            <p style="color:#555;" id="out-co-icdph"></p>
+            <p style="font-size:10px;color:#555;font-style:italic;margin-top:0;margin-bottom:10px;" id="out-co-note"></p>
+            <p style="font-size:10px;color:#555;margin-top:0;margin-bottom:10px;" id="out-co-orsr"></p>
+            <div style="margin-top:20px"><strong>Kontaktné údaje:</strong><br><span id="out-co-email"></span><br><span id="out-co-web"></span></div>
+            <br>
+            <div class="dates">
+              <div class="row"><span>Dátum vystavenia:</span> <strong id="out-date-issue">--.--.----</strong></div>
+              <div class="row" id="out-row-delivery"><span id="lbl-date-delivery">Dátum dodania:</span> <strong id="out-date-delivery">--.--.----</strong></div>
+              <div class="row"><span id="lbl-date-due">Splatnosť:</span> <strong id="out-date-due">--.--.----</strong></div>
+            </div>
+          </div>
+          <div class="iv-col">
+            <h3>ODBERATEĽ</h3>
+            <p id="out-client-full" style="white-space:pre-line;font-weight:bold"></p>
+            <br>
+            <p><span id="ico-wrapper">IČO: <strong id="out-client-ico"></strong></span><span id="icdph-wrapper" style="margin-left:15px">IČ DPH: <strong id="out-client-icdph"></strong></span></p>
+            <div class="payment-box">
+              <div class="payment-row"><span id="lbl-pay-method">Spôsob úhrady:</span> <strong id="out-payment-method"></strong></div>
+              <div class="payment-row big-sum"><span id="lbl-pay-sum">Suma:</span> <span id="out-sum-top">0,00</span> EUR</div>
+              <div class="payment-row"><span id="lbl-pay-vs">Variabilný symbol:</span> <strong id="out-vs"></strong></div>
+              <div class="payment-row" id="row-iban" style="margin-top:10px"><span id="lbl-iban">IBAN:</span> <strong id="out-iban"></strong></div>
+              <div class="payment-row" id="row-swift"><span>SWIFT:</span> <strong id="out-swift"></strong></div>
+            </div>
+          </div>
+        </div>
+
+        <table class="iv-items">
+          <thead><tr><th style="width:5%">Č.</th><th style="width:45%">NÁZOV</th><th class="text-right">MNOŽSTVO</th><th class="text-right">JEDN. CENA</th><th class="text-right">SPOLU</th></tr></thead>
+          <tbody id="items-tbody"></tbody>
+        </table>
+
+        <div id="credit-note-info" class="credit-note-info">
+          <strong>Opravný doklad – dobropis k faktúre č. <span id="out-orig-no">–</span> zo dňa <span id="out-orig-date">–</span>.</strong>
+          <div id="out-reason-wrap" style="margin-top:4px">Dôvod vystavenia dobropisu: <span id="out-reason"></span></div>
+        </div>
+
+        <div class="total-bar"><span id="lbl-total">Spolu k úhrade</span><span><span id="out-sum-bottom">0,00</span> EUR</span></div>
+        <div id="vat-note-box" class="vat-note">Prenesenie daňovej povinnosti.</div>
+
+        <div class="signature-section"><div class="signature-box">
+          <img id="signature-img" class="signature-img" src="" alt="Podpis">
+          <div id="signature-gap" style="height:40px"></div>
+          <div class="signature-line"></div><small>Pečiatka a podpis</small>
+        </div></div>
+
+        <div class="iv-footer">Faktúra vytvorená vlastnou aplikáciou.</div>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const PREFS_KEY = 'fakturacia_prefs_v1';
+
+/* =================== SUPABASE KONFIGURÁCIA ===================
+   Vlož údaje zo svojho projektu: Supabase → Project Settings → API. */
+const SUPABASE_URL = 'https://mthmajvnozvcotjyiprl.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im10aG1hanZub3p2Y290anlpcHJsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI4MDk4NTUsImV4cCI6MjA5ODM4NTg1NX0._Tp3Kg97IxZeF87jmLzr-Iz1ZsUoNUAY5Vzw3GiiqaI';
+/* ============================================================ */
+let sb = null;
+
+function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
+
+const DEFAULT_COMPANY = {
+  name:"Ing. Marta Trnková", addr1:"Jesenského 851/9, 920 01 Hlohovec", addr2:"Slovenská republika",
+  ico:"40374777", dic:"1036501862", icdph:"SK1036501862", note:"IČ DPH registrácia podľa § 7a",
+  email:"email: domhlohovec@gmail.com", web:"www: www.ubytovaniehlohovec.sk",
+  iban:"SK36 8360 5207 0042 0956 3910", swift:"BREXSKBX", dueDays:14, prefix:"", orsr:"", logo:"", signature:""
+};
+
+let state = { companies:[], activeCompanyId:null, scope:'all', contacts:[], invoices:[], editingId:null, editingCompanyId:null, editingContactId:null };
+let companyDraft = { logo:'', signature:'' };
+let imgBusy = 0;
+
+/* ---------- cloud (Supabase) + UI prefs ---------- */
+const SB_OK = SUPABASE_URL && SUPABASE_URL!=='VLOZ_SEM' && SUPABASE_ANON_KEY && SUPABASE_ANON_KEY!=='VLOZ_SEM';
+
+function loadPrefs(){
+  let p={};
+  try{ p=JSON.parse(localStorage.getItem(PREFS_KEY)||'{}'); }catch(e){}
+  if(p.activeCompanyId && state.companies.find(c=>c.id===p.activeCompanyId)) state.activeCompanyId=p.activeCompanyId;
+  state.scope = (p.scope==='all' || state.companies.find(c=>c.id===p.scope)) ? (p.scope||'all') : 'all';
+  if(!state.activeCompanyId || !state.companies.find(c=>c.id===state.activeCompanyId))
+    state.activeCompanyId = state.companies[0] ? state.companies[0].id : null;
+}
+function savePrefs(){ try{ localStorage.setItem(PREFS_KEY, JSON.stringify({activeCompanyId:state.activeCompanyId, scope:state.scope})); }catch(e){} }
+
+async function cloudSave(table, obj){
+  if(!sb || !obj) return false;
+  const {error}=await sb.from(table).upsert({ id:obj.id, data:obj });
+  if(error){ toast('Chyba ukladania do cloudu: '+error.message, true); return false; }
+  return true;
+}
+async function cloudDelete(table, id){
+  if(!sb) return false;
+  const {error}=await sb.from(table).delete().eq('id', id);
+  if(error){ toast('Chyba mazania v cloude: '+error.message, true); return false; }
+  return true;
+}
+async function loadAllFromCloud(){
+  const [c,ct,inv]=await Promise.all([
+    sb.from('companies').select('id,data'),
+    sb.from('contacts').select('id,data'),
+    sb.from('invoices').select('id,data')
+  ]);
+  const err=c.error||ct.error||inv.error;
+  if(err){ toast('Načítanie z cloudu zlyhalo: '+err.message+' — skontroluj tabuľky podľa návodu.', true); }
+  state.companies=(c.data||[]).map(r=>r.data).filter(Boolean);
+  state.contacts =(ct.data||[]).map(r=>r.data).filter(Boolean);
+  state.invoices =(inv.data||[]).map(r=>r.data).filter(Boolean);
+  if(!err && state.companies.length===0){ const co={id:uid(), ...DEFAULT_COMPANY}; state.companies=[co]; await cloudSave('companies', co); }
+  loadPrefs();
+}
+
+/* ---------- helpers ---------- */
+function formatDate(s){ if(!s) return ""; const d=new Date(s); if(isNaN(d)) return "";
+  return String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0')+'.'+d.getFullYear(); }
+function formatMoney(num){ const n=Number(num)||0; const neg=n<0; const a=Math.abs(n);
+  const s=a.toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+(?!\d))/g," "); return (neg?"-":"")+s; }
+function todayStr(){ return new Date().toISOString().split('T')[0]; }
+function escapeHtml(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function toast(msg,isErr){ const t=$('toast'); t.textContent=msg; t.className=isErr?'err':''; t.classList.add('show'); clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('show'),2800); }
+
+function getCompany(id){ return state.companies.find(c=>c.id===id)||null; }
+function activeCompany(){ return getCompany(state.activeCompanyId) || state.companies[0] || null; }
+function companyName(id){ const c=getCompany(id); return c?c.name:'—'; }
+
+function lineTotalOf(it){ return (parseFloat(it.price)||0)*(parseFloat(it.qty)||0); }
+function rawTotalOf(inv){ return (inv.items||[]).reduce((s,it)=>s+lineTotalOf(it),0); }
+function signedTotalOf(inv){ return (inv.docType==='DOBROPIS'?-1:1)*rawTotalOf(inv); }
+
+function effectiveStatus(inv){
+  if(inv.status==='paid') return 'paid';
+  if(inv.status==='draft') return 'draft';
+  if(inv.dates && inv.dates.due){ if(new Date(inv.dates.due) < new Date(todayStr())) return 'overdue'; }
+  return 'unpaid';
+}
+const STATUS_LABEL={paid:'Zaplatené',unpaid:'Nezaplatené',overdue:'Po splatnosti',draft:'Návrh'};
+const STATUS_BADGE={paid:'b-paid',unpaid:'b-unpaid',overdue:'b-over',draft:'b-draft'};
+
+function nextNumber(companyId){
+  const c=getCompany(companyId)||activeCompany()||{}; const base=(c.prefix||'')+String(new Date().getFullYear());
+  let max=0;
+  state.invoices.filter(i=>i.companyId===companyId).forEach(i=>{ const n=String(i.invoiceNo||'');
+    if(n.indexOf(base)===0){ const tail=n.slice(base.length); if(/^\d+$/.test(tail)){ const v=parseInt(tail,10); if(v>max)max=v; } } });
+  return base+String(max+1).padStart(4,'0');
+}
+
+function inPeriod(inv,period){
+  if(period==='all') return true;
+  const d=inv.dates&&inv.dates.issue?new Date(inv.dates.issue):null; if(!d||isNaN(d)) return false;
+  const now=new Date(),y=now.getFullYear(),m=now.getMonth();
+  if(period==='year') return d.getFullYear()===y;
+  if(period==='lastyear') return d.getFullYear()===y-1;
+  if(period==='month') return d.getFullYear()===y && d.getMonth()===m;
+  return true;
+}
+function scopedInvoices(){ return state.scope==='all' ? state.invoices : state.invoices.filter(i=>i.companyId===state.scope); }
+
+/* ---------- image downscale ---------- */
+function downscaleImage(file, maxW, cb){
+  const reader=new FileReader();
+  reader.onload=e=>{ const img=new Image();
+    img.onload=()=>{ let w=img.width,h=img.height;
+      if(w>maxW){ h=Math.round(h*maxW/w); w=maxW; }
+      const cv=document.createElement('canvas'); cv.width=w; cv.height=h;
+      cv.getContext('2d').drawImage(img,0,0,w,h);
+      try{ cb(cv.toDataURL('image/png')); }catch(err){ cb(e.target.result); } };
+    img.onerror=()=>cb(e.target.result); img.src=e.target.result; };
+  reader.readAsDataURL(file);
+}
+
+/* ---------- views ---------- */
+let activeView='dashboard';
+function showView(name){
+  activeView=name;
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+  $('view-'+name).classList.add('active');
+  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active', b.dataset.view===name));
+  renderActive();
+}
+function renderActive(){
+  if(activeView==='dashboard') renderDashboard();
+  else if(activeView==='invoices') renderList();
+  else if(activeView==='contacts') renderContacts();
+  else if(activeView==='companies') renderCompanies();
+}
+function scopeLabel(){ return state.scope==='all' ? 'Všetky firmy' : companyName(state.scope); }
+
+/* ---------- dashboard ---------- */
+function aggregate(period){
+  const cats={paid:{s:0,c:0},unpaid:{s:0,c:0},overdue:{s:0,c:0},draft:{s:0,c:0}}; let total=0,count=0;
+  scopedInvoices().filter(inv=>inPeriod(inv,period)).forEach(inv=>{ const st=effectiveStatus(inv),amt=signedTotalOf(inv);
+    cats[st].s+=amt; cats[st].c++; total+=amt; count++; });
+  return {cats,total,count};
+}
+function renderDashboard(){
+  $('dash-scope').textContent=scopeLabel();
+  const period=$('dash-period').value; const {cats,total,count}=aggregate(period);
+  const tile=(cls,lab,sum,cnt)=>`<div class="tile ${cls}"><span class="bar"></span><div class="lab">${lab}</div><div class="amt">${formatMoney(sum)} €</div><div class="cnt">Počet faktúr: ${cnt}</div></div>`;
+  $('dash-tiles').innerHTML=tile('t-total','Celkom',total,count)+tile('t-paid','Zaplatené',cats.paid.s,cats.paid.c)+tile('t-unpaid','Nezaplatené',cats.unpaid.s,cats.unpaid.c)+tile('t-over','Po splatnosti',cats.overdue.s,cats.overdue.c)+tile('t-draft','Návrh',cats.draft.s,cats.draft.c);
+
+  const segs=[{k:'paid',c:'#2f9e44',v:Math.abs(cats.paid.s)},{k:'unpaid',c:'#e8870c',v:Math.abs(cats.unpaid.s)},{k:'overdue',c:'#e03131',v:Math.abs(cats.overdue.s)},{k:'draft',c:'#1c7ed6',v:Math.abs(cats.draft.s)}];
+  const sum=segs.reduce((s,x)=>s+x.v,0); const R=70,C=2*Math.PI*R,cx=90,cy=90;
+  let svg=`<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="#eef2f5" stroke-width="22"/>`;
+  if(sum>0){ let off=0; segs.forEach(s=>{ if(s.v<=0)return; const dash=(s.v/sum)*C;
+    svg+=`<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${s.c}" stroke-width="22" stroke-dasharray="${dash.toFixed(2)} ${(C-dash).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"/>`; off+=dash; }); }
+  svg+=`<text x="${cx}" y="${cy-4}" text-anchor="middle" font-size="20" font-weight="700" fill="#1f2d3d">${formatMoney(total)}</text><text x="${cx}" y="${cy+15}" text-anchor="middle" font-size="11" fill="#9aa9b8">EUR celkom</text>`;
+  $('donut').innerHTML=svg;
+  $('donut-legend').innerHTML=segs.map(s=>`<div class="legend-row"><span class="dot-i" style="background:${s.c}"></span><span class="nm">${STATUS_LABEL[s.k]}</span><span class="vl">${formatMoney(s.v)} €</span></div>`).join('');
+
+  const over=scopedInvoices().filter(inv=>inPeriod(inv,period)&&effectiveStatus(inv)==='overdue');
+  $('overdue-list').innerHTML = over.length===0
+    ? `<div class="empty"><div class="big">✓</div><div>Žiadne faktúry po splatnosti.</div></div>`
+    : `<table class="grid"><tbody>${over.map(inv=>`<tr><td><span class="num-link" data-edit="${inv.id}">${escapeHtml(inv.invoiceNo)}</span></td><td class="cust">${escapeHtml((inv.client&&inv.client.full||'').split('\n')[0])}</td><td style="color:var(--over)">${formatDate(inv.dates&&inv.dates.due)}</td><td class="amt-cell">${formatMoney(signedTotalOf(inv))} €</td></tr>`).join('')}</tbody></table>`;
+}
+
+/* ---------- list ---------- */
+function fillCustomerFilter(){
+  const sel=$('flt-customer'); const cur=sel.value;
+  const names=[...new Set(scopedInvoices().map(i=>(i.client&&i.client.full||'').split('\n')[0]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'sk'));
+  sel.innerHTML=`<option value="all">Všetci odberatelia</option>`+names.map(n=>`<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+  if([...sel.options].some(o=>o.value===cur)) sel.value=cur;
+}
+function renderList(){
+  $('list-scope').textContent=scopeLabel();
+  fillCustomerFilter();
+  const q=$('flt-search').value.trim().toLowerCase(), period=$('flt-period').value, fstat=$('flt-status').value, fcust=$('flt-customer').value;
+  const showCo = state.scope==='all';
+  let rows=scopedInvoices().filter(inv=>{
+    if(!inPeriod(inv,period)) return false;
+    if(fstat!=='all' && effectiveStatus(inv)!==fstat) return false;
+    const cname=(inv.client&&inv.client.full||'').split('\n')[0];
+    if(fcust!=='all' && cname!==fcust) return false;
+    if(q){ if(!((inv.invoiceNo+' '+(inv.client&&inv.client.full||'')).toLowerCase().includes(q))) return false; }
+    return true;
+  }).sort((a,b)=>String(b.invoiceNo||'').localeCompare(String(a.invoiceNo||''),'sk',{numeric:true}));
+
+  const wrap=$('list-wrap');
+  if(scopedInvoices().length===0){ wrap.innerHTML=`<div class="empty"><div class="big">🧾</div><h3>Zatiaľ žiadne faktúry</h3><div>Začni kliknutím na „Vystaviť faktúru".</div></div>`; return; }
+  if(rows.length===0){ wrap.innerHTML=`<div class="empty"><div class="big">🔍</div><h3>Nič nevyhovuje filtru</h3><div>Skús zmeniť obdobie, stav alebo hľadaný výraz.</div></div>`; return; }
+
+  wrap.innerHTML=`<table class="grid"><thead><tr>
+    <th>Číslo</th>${showCo?'<th>Firma</th>':''}<th>Odberateľ</th><th>Splatnosť</th><th>Dátum dodania</th><th class="t-right">Čiastka</th><th>Stav</th><th></th>
+  </tr></thead><tbody>${rows.map(inv=>{
+    const st=effectiveStatus(inv),amt=signedTotalOf(inv),isPaid=inv.status==='paid';
+    return `<tr>
+      <td><span class="num-link" data-edit="${inv.id}">${escapeHtml(inv.invoiceNo)}</span></td>
+      ${showCo?`<td><span class="pill-co">${escapeHtml(companyName(inv.companyId))}</span></td>`:''}
+      <td class="cust">${escapeHtml((inv.client&&inv.client.full||'').split('\n')[0]||'—')}</td>
+      <td>${formatDate(inv.dates&&inv.dates.due)}</td>
+      <td>${formatDate(inv.dates&&inv.dates.delivery)}</td>
+      <td class="amt-cell ${amt<0?'amt-neg':''}">${formatMoney(amt)} €</td>
+      <td><span class="badge ${STATUS_BADGE[st]}">${STATUS_LABEL[st]}</span></td>
+      <td><div class="row-actions">
+        <button class="ico-btn" title="${isPaid?'Označiť ako nezaplatené':'Označiť ako zaplatené'}" data-toggle="${inv.id}">${isPaid?'↺':'✓'}</button>
+        <button class="ico-btn" title="Upraviť" data-edit="${inv.id}">✎</button>
+        <button class="ico-btn" title="Duplikovať" data-dup="${inv.id}">⧉</button>
+        <button class="ico-btn" title="Tlačiť / PDF" data-print="${inv.id}">🖨</button>
+        <button class="ico-btn danger" title="Vymazať" data-del="${inv.id}">🗑</button>
+      </div></td>
+    </tr>`; }).join('')}</tbody></table>`;
+}
+
+/* ---------- contacts ---------- */
+function fillContactPicker(){
+  const sel=$('ed-contact'); if(!sel) return; const cur=sel.value;
+  sel.innerHTML=`<option value="">— vybrať uložený kontakt —</option>`+state.contacts.map(c=>`<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+  if([...sel.options].some(o=>o.value===cur)) sel.value=cur;
+}
+function renderContacts(){
+  const wrap=$('contacts-wrap');
+  if(state.contacts.length===0){ wrap.innerHTML=`<div class="empty"><div class="big">👤</div><h3>Žiadne kontakty</h3><div>Pridaj odberateľov, aby si ich pri fakturácii vyberal jedným klikom.</div></div>`; return; }
+  wrap.innerHTML=`<table class="grid"><thead><tr><th>Názov</th><th>IČO</th><th>IČ DPH</th><th>E-mail</th><th></th></tr></thead><tbody>${state.contacts.map(c=>`
+    <tr><td class="cust">${escapeHtml(c.name)}</td><td>${escapeHtml(c.ico||'')}</td><td>${escapeHtml(c.icdph||'')}</td><td>${escapeHtml(c.email||'')}</td>
+    <td><div class="row-actions"><button class="ico-btn" title="Upraviť" data-ctedit="${c.id}">✎</button><button class="ico-btn danger" title="Vymazať" data-ctdel="${c.id}">🗑</button></div></td></tr>`).join('')}</tbody></table>`;
+}
+function openContactEditor(c){
+  state.editingContactId=c?c.id:null;
+  $('contact-form-title').textContent=c?'Upraviť kontakt':'Nový kontakt';
+  $('ct-name').value=c?c.name||'':''; $('ct-addr').value=c?c.addr||'':''; $('ct-ico').value=c?c.ico||'':'';
+  $('ct-icdph').value=c?c.icdph||'':''; $('ct-email').value=c?c.email||'':''; $('ct-iban').value=c?c.iban||'':'';
+  $('contact-editor').style.display='block'; $('ct-name').focus();
+}
+function saveContact(){
+  const data={name:$('ct-name').value.trim(),addr:$('ct-addr').value,ico:$('ct-ico').value.trim(),icdph:$('ct-icdph').value.trim(),email:$('ct-email').value.trim(),iban:$('ct-iban').value.trim()};
+  if(!data.name){ toast('Zadaj názov kontaktu.',true); return; }
+  let obj;
+  if(state.editingContactId){ const i=state.contacts.findIndex(x=>x.id===state.editingContactId); if(i>=0){ state.contacts[i]={...state.contacts[i],...data}; obj=state.contacts[i]; } }
+  else { obj={id:uid(),...data}; state.contacts.push(obj); }
+  cloudSave('contacts', obj); fillContactPicker(); $('contact-editor').style.display='none'; renderContacts(); toast('Kontakt uložený ✓');
+}
+
+/* ---------- companies ---------- */
+function fillCompanySwitcher(){
+  const sel=$('company-switcher');
+  sel.innerHTML=state.companies.map(c=>`<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('')+`<option value="all">Všetky firmy</option>`;
+  sel.value = state.scope==='all' ? 'all' : state.activeCompanyId;
+}
+function fillCompanySelect(){
+  const sel=$('inp-company'); const cur=sel.value;
+  sel.innerHTML=state.companies.map(c=>`<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+  if([...sel.options].some(o=>o.value===cur)) sel.value=cur;
+}
+function renderCompanies(){
+  const wrap=$('companies-wrap');
+  wrap.innerHTML=state.companies.map(c=>{
+    const isActive=c.id===state.activeCompanyId;
+    const logo=c.logo?`<img src="${c.logo}">`:`<span class="ph">bez loga</span>`;
+    return `<div class="co-card">
+      <div class="co-logo">${logo}</div>
+      <div class="co-meta"><div class="nm">${escapeHtml(c.name)} ${isActive?'<span class="active-tag">aktívna</span>':''}</div>
+        <div class="sub">IČO: ${escapeHtml(c.ico||'—')} · IBAN: ${escapeHtml(c.iban||'—')} · číslovanie: ${escapeHtml((c.prefix||'')+'RRRR'+'NNNN')}</div></div>
+      <div class="row-actions">
+        ${isActive?'':`<button class="btn btn-line btn-sm" data-coactive="${c.id}">Nastaviť aktívnu</button>`}
+        <button class="ico-btn" title="Upraviť" data-coedit="${c.id}">✎</button>
+        <button class="ico-btn danger" title="Vymazať" data-codel="${c.id}">🗑</button>
+      </div></div>`;
+  }).join('');
+}
+function openCompanyEditor(c){
+  state.editingCompanyId=c?c.id:null;
+  $('company-form-title').textContent=c?'Upraviť firmu':'Nová firma';
+  const g=(k,d='')=>c?(c[k]!=null?c[k]:d):d;
+  $('co-name').value=g('name'); $('co-addr1').value=g('addr1'); $('co-addr2').value=g('addr2');
+  $('co-ico').value=g('ico'); $('co-dic').value=g('dic'); $('co-icdph').value=g('icdph'); $('co-note').value=g('note');
+  $('co-email').value=g('email'); $('co-web').value=g('web'); $('co-iban').value=g('iban'); $('co-swift').value=g('swift');
+  $('co-duedays').value=g('dueDays',14); $('co-prefix').value=g('prefix'); $('co-orsr').value=g('orsr');
+  companyDraft={ logo:g('logo'), signature:g('signature') };
+  $('co-logo').value=''; $('co-sig').value='';
+  imgBusy=0; $('co-save').disabled=false; $('co-logo-busy').style.display='none'; $('co-sig-busy').style.display='none';
+  refreshCompanyImagePreviews();
+  $('company-editor').style.display='block'; window.scrollTo({top:0,behavior:'smooth'}); $('co-name').focus();
+}
+function refreshCompanyImagePreviews(){
+  const L=companyDraft.logo, S=companyDraft.signature;
+  $('co-logo-prev').src=L||''; $('co-logo-prev').style.display=L?'block':'none'; $('co-logo-clear').style.display=L?'block':'none';
+  $('co-sig-prev').src=S||''; $('co-sig-prev').style.display=S?'block':'none'; $('co-sig-clear').style.display=S?'block':'none';
+}
+function saveCompany(){
+  const data={
+    name:$('co-name').value.trim(), addr1:$('co-addr1').value, addr2:$('co-addr2').value,
+    ico:$('co-ico').value.trim(), dic:$('co-dic').value.trim(), icdph:$('co-icdph').value.trim(), note:$('co-note').value,
+    email:$('co-email').value, web:$('co-web').value, iban:$('co-iban').value.trim(), swift:$('co-swift').value.trim(),
+    dueDays:parseInt($('co-duedays').value,10)||0, prefix:$('co-prefix').value.trim(), orsr:$('co-orsr').value.trim(),
+    logo:companyDraft.logo||'', signature:companyDraft.signature||''
+  };
+  if(!data.name){ toast('Zadaj názov firmy.',true); return; }
+  let obj;
+  if(state.editingCompanyId){ const i=state.companies.findIndex(x=>x.id===state.editingCompanyId); if(i>=0){ state.companies[i]={...state.companies[i],...data}; obj=state.companies[i]; } }
+  else { obj={id:uid(),...data}; state.companies.push(obj); if(state.companies.length===1) state.activeCompanyId=obj.id; }
+  cloudSave('companies', obj); savePrefs(); $('company-editor').style.display='none';
+  fillCompanySwitcher(); fillCompanySelect(); renderCompanies(); toast('Firma uložená ✓');
+}
+function deleteCompany(id){
+  if(state.companies.length<=1){ toast('Musí zostať aspoň jedna firma.',true); return; }
+  const c=getCompany(id); const used=state.invoices.filter(i=>i.companyId===id).length;
+  const msg = used>0
+    ? `Vymazať firmu „${c.name}"? ${used} faktúr tejto firmy zostane, ale stratia napojenie na firmu (údaje dodávateľa ostanú uložené na faktúre). Pokračovať?`
+    : `Vymazať firmu „${c.name}"?`;
+  if(!confirm(msg)) return;
+  state.companies=state.companies.filter(x=>x.id!==id);
+  if(state.activeCompanyId===id) state.activeCompanyId=state.companies[0].id;
+  if(state.scope===id) state.scope='all';
+  cloudDelete('companies', id); savePrefs(); fillCompanySwitcher(); fillCompanySelect(); renderCompanies(); toast('Firma vymazaná');
+}
+
+/* ---------- editor ---------- */
+function resetEditorForm(){
+  fillCompanySelect();
+  $('inp-company').value=state.activeCompanyId;
+  $('inp-doc-type').value='FAKTÚRA'; $('inp-status').value='unpaid'; $('ed-contact').value='';
+  $('inp-invoice-no').value=nextNumber(state.activeCompanyId);
+  $('inp-date-issue').value=todayStr(); $('inp-date-delivery').value=todayStr();
+  const c=activeCompany(); const due=new Date(); due.setDate(due.getDate()+((c&&c.dueDays)||14));
+  $('inp-date-due').value=due.toISOString().split('T')[0];
+  $('inp-client-full').value=''; $('inp-client-ico').value=''; $('inp-client-icdph').value='';
+  $('inp-orig-no').value=''; $('inp-orig-date').value=''; $('inp-reason').value='Storno rezervácie'; $('sel-reason').value='Storno rezervácie'; $('inp-customer-iban').value='';
+  for(let i=1;i<=3;i++)['name','desc','price','qty','unit'].forEach(f=>$(`item-${i}-${f}`).value='');
+  $('item-1-unit').value='ks'; $('item-1-qty').value='1';
+  $('inp-payment-method').value='Bankový prevod'; $('inp-vat-reverse').checked=false;
+}
+function loadInvoiceIntoForm(inv){
+  fillCompanySelect();
+  $('inp-company').value = getCompany(inv.companyId)?inv.companyId:state.activeCompanyId;
+  $('inp-doc-type').value=inv.docType||'FAKTÚRA'; $('inp-status').value=inv.status||'unpaid'; $('inp-invoice-no').value=inv.invoiceNo||'';
+  $('inp-date-issue').value=inv.dates?.issue||''; $('inp-date-delivery').value=inv.dates?.delivery||''; $('inp-date-due').value=inv.dates?.due||'';
+  $('inp-client-full').value=inv.client?.full||''; $('inp-client-ico').value=inv.client?.ico||''; $('inp-client-icdph').value=inv.client?.icdph||'';
+  $('inp-orig-no').value=inv.credit?.origNo||''; $('inp-orig-date').value=inv.credit?.origDate||''; $('inp-reason').value=inv.credit?.reason||''; $('inp-customer-iban').value=inv.credit?.customerIban||'';
+  for(let i=1;i<=3;i++){ const it=(inv.items||[])[i-1]||{};
+    $(`item-${i}-name`).value=it.name||''; $(`item-${i}-desc`).value=it.desc||''; $(`item-${i}-price`).value=it.price||''; $(`item-${i}-qty`).value=it.qty||''; $(`item-${i}-unit`).value=it.unit||''; }
+  $('inp-payment-method').value=inv.paymentMethod||'Bankový prevod'; $('inp-vat-reverse').checked=!!inv.vatReverse; $('ed-contact').value='';
+}
+function openEditor(id){
+  if(state.companies.length===0){ toast('Najprv vytvor firmu v sekcii Firmy.',true); showView('companies'); return; }
+  state.editingId=id;
+  if(id){ const inv=state.invoices.find(x=>x.id===id); if(!inv){toast('Faktúra sa nenašla',true);return;} loadInvoiceIntoForm(inv); $('ed-heading').textContent='Upraviť doklad'; }
+  else { resetEditorForm(); $('ed-heading').textContent='Nová faktúra'; }
+  showView('editor'); toggleDocType(); updatePreview();
+}
+function onCompanyChange(){
+  if(!state.editingId){ $('inp-invoice-no').value=nextNumber($('inp-company').value);
+    const c=getCompany($('inp-company').value); if(c){ const due=new Date($('inp-date-issue').value||todayStr()); due.setDate(due.getDate()+(c.dueDays||14)); $('inp-date-due').value=due.toISOString().split('T')[0]; } }
+  updatePreview();
+}
+function toggleDocType(){
+  const t=$('inp-doc-type').value;
+  const delG=$('grp-date-delivery'),delR=$('out-row-delivery'),conv=$('btn-convert'),cred=$('btn-credit'),credG=$('grp-credit');
+  if(t==='ZÁLOHOVÁ FAKTÚRA'){ delG.style.display='none'; delR.style.display='none'; conv.style.display='block'; cred.style.display='none'; credG.style.display='none'; }
+  else if(t==='DOBROPIS'){ delG.style.display='flex'; delR.style.display='flex'; conv.style.display='none'; cred.style.display='none'; credG.style.display='block'; }
+  else { delG.style.display='flex'; delR.style.display='flex'; conv.style.display='none'; cred.style.display='block'; credG.style.display='none'; }
+  updatePreview();
+}
+function convertToInvoice(){ $('inp-doc-type').value='FAKTÚRA'; $('inp-date-delivery').value=todayStr(); toggleDocType(); }
+function createCreditNote(){
+  const origNo=$('inp-invoice-no').value, origDate=$('inp-date-issue').value;
+  $('inp-orig-no').value=origNo; $('inp-orig-date').value=origDate;
+  $('inp-invoice-no').value=origNo?('D'+origNo):'';
+  $('inp-date-issue').value=todayStr(); $('inp-date-delivery').value=todayStr();
+  if(!$('inp-reason').value){ $('inp-reason').value='Storno rezervácie'; $('sel-reason').value='Storno rezervácie'; }
+  state.editingId=null; $('inp-doc-type').value='DOBROPIS'; $('ed-heading').textContent='Nová faktúra'; toggleDocType();
+}
+function applyReasonPreset(){ const v=$('sel-reason').value; if(v!=='__custom') $('inp-reason').value=v; else $('inp-reason').focus(); updatePreview(); }
+
+function currentSupplier(){
+  const c=getCompany($('inp-company').value); if(c) return c;
+  if(state.editingId){ const inv=state.invoices.find(x=>x.id===state.editingId); if(inv&&inv.supplier) return inv.supplier; }
+  return activeCompany()||{};
+}
+function updatePreview(){
+  const c=currentSupplier();
+  $('out-co-name').textContent=c.name||''; $('out-co-addr1').textContent=c.addr1||''; $('out-co-addr2').textContent=c.addr2||'';
+  $('out-co-idline').textContent=(c.ico?('IČO: '+c.ico):'')+(c.dic?('   DIČ: '+c.dic):'');
+  $('out-co-icdph').textContent=c.icdph?('IČ DPH: '+c.icdph):''; $('out-co-icdph').style.display=c.icdph?'block':'none';
+  $('out-co-note').textContent=c.note||''; $('out-co-note').style.display=c.note?'block':'none';
+  $('out-co-orsr').textContent=c.orsr||''; $('out-co-orsr').style.display=c.orsr?'block':'none';
+  $('out-co-email').textContent=c.email||''; $('out-co-web').textContent=c.web||''; $('out-swift').textContent=c.swift||'';
+  if(c.logo){ $('logo-img').src=c.logo; $('logo-img').style.display='block'; $('logo-placeholder').style.display='none'; }
+  else { $('logo-img').style.display='none'; $('logo-placeholder').style.display='flex'; }
+  if(c.signature){ $('signature-img').src=c.signature; $('signature-img').style.display='block'; $('signature-gap').style.display='none'; }
+  else { $('signature-img').style.display='none'; $('signature-gap').style.display='block'; }
+
+  const docType=$('inp-doc-type').value, invoiceNo=$('inp-invoice-no').value, isCredit=docType==='DOBROPIS', sign=isCredit?-1:1;
+  $('out-title').textContent=docType+' '+invoiceNo; $('out-vs').textContent=invoiceNo;
+  $('out-client-full').textContent=$('inp-client-full').value;
+  const icoV=$('inp-client-ico').value, icdphV=$('inp-client-icdph').value;
+  $('out-client-ico').textContent=icoV; $('ico-wrapper').style.display=icoV?'inline':'none';
+  if(icdphV){ $('out-client-icdph').textContent=icdphV; $('icdph-wrapper').style.display='inline'; } else $('icdph-wrapper').style.display='none';
+  $('out-date-issue').textContent=formatDate($('inp-date-issue').value);
+  $('out-date-delivery').textContent=formatDate($('inp-date-delivery').value);
+  $('out-date-due').textContent=formatDate($('inp-date-due').value);
+  $('out-payment-method').textContent=$('inp-payment-method').value;
+
+  $('lbl-date-delivery').textContent=isCredit?'Dátum opravy:':'Dátum dodania:';
+  $('lbl-date-due').textContent=isCredit?'Suma vrátená do:':'Splatnosť:';
+  $('lbl-pay-method').textContent=isCredit?'Spôsob vrátenia:':'Spôsob úhrady:';
+  $('lbl-pay-sum').textContent=isCredit?'Suma na vrátenie:':'Suma:';
+  $('lbl-total').textContent=isCredit?'Spolu na vrátenie':'Spolu k úhrade';
+
+  const ci=$('credit-note-info');
+  if(isCredit){ ci.style.display='block';
+    $('out-orig-no').textContent=$('inp-orig-no').value||'–';
+    $('out-orig-date').textContent=$('inp-orig-date').value?formatDate($('inp-orig-date').value):'–';
+    const r=$('inp-reason').value; if(r){ $('out-reason').textContent=r; $('out-reason-wrap').style.display='block'; } else $('out-reason-wrap').style.display='none';
+  } else ci.style.display='none';
+
+  const rowIban=$('row-iban'), rowSwift=$('row-swift');
+  if(isCredit){ const cust=$('inp-customer-iban').value.trim();
+    if(cust){ $('lbl-iban').textContent='Vrátiť na účet:'; $('out-iban').textContent=cust; rowIban.style.display='block'; } else rowIban.style.display='none';
+    rowSwift.style.display='none';
+  } else { $('lbl-iban').textContent='IBAN:'; $('out-iban').textContent=c.iban||''; rowIban.style.display='block'; rowSwift.style.display=c.swift?'block':'none'; }
+
+  const tb=$('items-tbody'); tb.innerHTML=''; let total=0,n=0;
+  for(let i=1;i<=3;i++){ const name=$(`item-${i}-name`).value, price=parseFloat($(`item-${i}-price`).value)||0, qty=parseFloat($(`item-${i}-qty`).value)||0, unit=$(`item-${i}-unit`).value, desc=$(`item-${i}-desc`).value;
+    if(name||price>0){ n++; const lt=price*qty; total+=lt; const tr=document.createElement('tr');
+      tr.innerHTML=`<td>${n}.</td><td><strong>${escapeHtml(name)}</strong>${desc?`<span style="display:block;font-size:11px;color:#666;">${escapeHtml(desc)}</span>`:''}</td><td class="text-right">${formatMoney(qty)} ${escapeHtml(unit)}</td><td class="text-right">${formatMoney(sign*price)}</td><td class="text-right">${formatMoney(sign*lt)}</td>`;
+      tb.appendChild(tr); } }
+  const disp=formatMoney(sign*total); $('out-sum-top').textContent=disp; $('out-sum-bottom').textContent=disp;
+  $('vat-note-box').style.display=$('inp-vat-reverse').checked?'block':'none';
+}
+
+function collectInvoice(){
+  const cid=$('inp-company').value; const c=getCompany(cid)||{};
+  return {
+    companyId:cid,
+    supplier:{ name:c.name,addr1:c.addr1,addr2:c.addr2,ico:c.ico,dic:c.dic,icdph:c.icdph,note:c.note,orsr:c.orsr,email:c.email,web:c.web,iban:c.iban,swift:c.swift },
+    docType:$('inp-doc-type').value, status:$('inp-status').value, invoiceNo:$('inp-invoice-no').value.trim(),
+    dates:{issue:$('inp-date-issue').value,delivery:$('inp-date-delivery').value,due:$('inp-date-due').value},
+    client:{full:$('inp-client-full').value,ico:$('inp-client-ico').value,icdph:$('inp-client-icdph').value},
+    items:[1,2,3].map(i=>({name:$(`item-${i}-name`).value,desc:$(`item-${i}-desc`).value,price:$(`item-${i}-price`).value,qty:$(`item-${i}-qty`).value,unit:$(`item-${i}-unit`).value})),
+    paymentMethod:$('inp-payment-method').value, vatReverse:$('inp-vat-reverse').checked,
+    credit:{origNo:$('inp-orig-no').value,origDate:$('inp-orig-date').value,reason:$('inp-reason').value,customerIban:$('inp-customer-iban').value}
+  };
+}
+function saveInvoice(){
+  const data=collectInvoice();
+  if(!data.invoiceNo){ toast('Zadaj číslo faktúry.',true); return; }
+  data.total=signedTotalOf(data);
+  if(state.editingId){ const i=state.invoices.findIndex(x=>x.id===state.editingId); if(i>=0) state.invoices[i]={...state.invoices[i],...data,updatedAt:Date.now()}; }
+  else { data.id=uid(); data.createdAt=Date.now(); state.invoices.push(data); state.editingId=data.id; }
+  cloudSave('invoices', state.invoices.find(x=>x.id===state.editingId)); toast('Faktúra uložená ✓'); showView('invoices');
+}
+function setStatus(id,status){ const i=state.invoices.findIndex(x=>x.id===id); if(i>=0){ state.invoices[i].status=status; cloudSave('invoices', state.invoices[i]); renderActive(); toast('Stav aktualizovaný ✓'); } }
+function duplicateInvoice(id){
+  const inv=state.invoices.find(x=>x.id===id); if(!inv) return;
+  const copy=JSON.parse(JSON.stringify(inv)); copy.id=uid();
+  copy.invoiceNo=nextNumber(copy.companyId); copy.status='unpaid'; copy.docType=inv.docType||'FAKTÚRA';
+  const c=getCompany(copy.companyId);
+  copy.dates={issue:todayStr(),delivery:todayStr(),due:(()=>{const d=new Date();d.setDate(d.getDate()+((c&&c.dueDays)||14));return d.toISOString().split('T')[0];})()};
+  copy.total=signedTotalOf(copy); copy.createdAt=Date.now();
+  state.invoices.push(copy); cloudSave('invoices', copy); renderActive(); toast('Faktúra duplikovaná → '+copy.invoiceNo+' ✓');
+}
+function removeInvoice(id){
+  const inv=state.invoices.find(x=>x.id===id);
+  if(!confirm('Vymazať faktúru '+(inv?inv.invoiceNo:'')+'? Túto akciu nie je možné vrátiť.')) return;
+  state.invoices=state.invoices.filter(x=>x.id!==id); cloudDelete('invoices', id); renderActive(); toast('Faktúra vymazaná');
+}
+function invoiceFileName(){
+  let no=($('inp-invoice-no').value||'').trim();
+  const t=$('inp-doc-type').value;
+  let prefix='faktura';
+  if(t==='ZÁLOHOVÁ FAKTÚRA') prefix='zalohova_faktura';
+  else if(t==='DOBROPIS'){ prefix='dobropis'; if(/^D/i.test(no)) no=no.replace(/^D/i,''); }
+  no=no.replace(/[^\w-]+/g,'_').replace(/^_+|_+$/g,'');
+  return (prefix + (no?('_'+no):'')) || 'faktura';
+}
+function doPrint(){
+  document.title=invoiceFileName();
+  const restore=()=>{ document.title='Fakturácia'; window.removeEventListener('afterprint',restore); };
+  window.addEventListener('afterprint',restore);
+  window.print();
+}
+function printInvoice(id){ openEditor(id); setTimeout(doPrint,300); }
+
+/* ---------- backup ---------- */
+function exportData(){
+  const blob=new Blob([JSON.stringify({companies:state.companies,activeCompanyId:state.activeCompanyId,contacts:state.contacts,invoices:state.invoices,exportedAt:new Date().toISOString()},null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='fakturacia-zaloha-'+todayStr()+'.json'; a.click(); URL.revokeObjectURL(a.href);
+  toast('Záloha stiahnutá ✓');
+}
+function importData(file){
+  const r=new FileReader();
+  r.onload=async e=>{ try{ const d=JSON.parse(e.target.result);
+    if(!Array.isArray(d.companies)||!Array.isArray(d.invoices)) throw new Error('zlý formát');
+    if(!confirm('Nahrať dáta zo zálohy do cloudu? Pridajú sa/prepíšu sa firmy, kontakty a faktúry vo tvojom účte.')) return;
+    toast('Nahrávam dáta do cloudu…');
+    state.companies=d.companies; state.contacts=d.contacts||[]; state.invoices=d.invoices;
+    for(const c of state.companies) await cloudSave('companies', c);
+    for(const k of state.contacts)  await cloudSave('contacts', k);
+    for(const v of state.invoices)  await cloudSave('invoices', v);
+    state.activeCompanyId=(d.activeCompanyId&&state.companies.find(c=>c.id===d.activeCompanyId))?d.activeCompanyId:(state.companies[0]&&state.companies[0].id);
+    state.scope='all'; savePrefs(); fillCompanySwitcher(); fillCompanySelect(); fillContactPicker(); showView('dashboard'); toast('Dáta nahraté do cloudu ✓');
+  }catch(err){ toast('Súbor sa nepodarilo načítať (nie je to platná záloha).',true); } };
+  r.readAsText(file);
+}
+
+/* ---------- events ---------- */
+function bindEvents(){
+  document.querySelectorAll('#nav button').forEach(b=> b.onclick=()=>showView(b.dataset.view));
+  $('new-invoice-btn').onclick=()=>openEditor(null);
+  $('new-invoice-btn-2').onclick=()=>openEditor(null);
+
+  $('company-switcher').onchange=e=>{ const v=e.target.value;
+    if(v==='all') state.scope='all'; else { state.scope=v; state.activeCompanyId=v; }
+    savePrefs(); renderActive(); };
+
+  ['input','change'].forEach(ev=> $('view-editor').addEventListener(ev, e=>{
+    if(e.target.id==='inp-company'){ onCompanyChange(); return; }
+    if(e.target.id==='inp-doc-type'){ toggleDocType(); return; }
+    if(e.target.id==='sel-reason'){ applyReasonPreset(); return; }
+    if(e.target.closest('#editor-form')) updatePreview();
+  }));
+  $('ed-back').onclick=()=>showView('invoices');
+  $('btn-convert').onclick=convertToInvoice;
+  $('btn-credit').onclick=createCreditNote;
+  $('btn-save-invoice').onclick=saveInvoice;
+  $('btn-print').onclick=doPrint;
+  $('ed-contact').onchange=e=>{ const c=state.contacts.find(x=>x.id===e.target.value); if(!c) return;
+    $('inp-client-full').value=(c.name||'')+(c.addr?('\n'+c.addr):''); $('inp-client-ico').value=c.ico||''; $('inp-client-icdph').value=c.icdph||'';
+    if(c.iban) $('inp-customer-iban').value=c.iban; updatePreview(); };
+  $('ed-save-contact').onclick=()=>{ const full=$('inp-client-full').value.trim(); if(!full){toast('Najprv vyplň odberateľa',true);return;}
+    const lines=full.split('\n'); const ct={id:uid(),name:lines[0],addr:lines.slice(1).join('\n'),ico:$('inp-client-ico').value.trim(),icdph:$('inp-client-icdph').value.trim(),email:'',iban:$('inp-customer-iban').value.trim()}; state.contacts.push(ct);
+    cloudSave('contacts', ct); fillContactPicker(); toast('Odberateľ uložený do kontaktov ✓'); };
+
+  $('dash-period').onchange=renderDashboard;
+  ['flt-search','flt-period','flt-status','flt-customer'].forEach(id=> $(id).addEventListener('input',renderList));
+  ['flt-period','flt-status','flt-customer'].forEach(id=> $(id).addEventListener('change',renderList));
+
+  document.querySelector('.app-main').addEventListener('click', e=>{
+    const t=e.target.closest('[data-edit],[data-dup],[data-del],[data-toggle],[data-print],[data-ctedit],[data-ctdel],[data-coedit],[data-codel],[data-coactive]');
+    if(!t) return;
+    if(t.dataset.edit) openEditor(t.dataset.edit);
+    else if(t.dataset.dup) duplicateInvoice(t.dataset.dup);
+    else if(t.dataset.del) removeInvoice(t.dataset.del);
+    else if(t.dataset.print) printInvoice(t.dataset.print);
+    else if(t.dataset.toggle){ const inv=state.invoices.find(x=>x.id===t.dataset.toggle); setStatus(t.dataset.toggle, inv&&inv.status==='paid'?'unpaid':'paid'); }
+    else if(t.dataset.ctedit) openContactEditor(state.contacts.find(x=>x.id===t.dataset.ctedit));
+    else if(t.dataset.ctdel){ const c=state.contacts.find(x=>x.id===t.dataset.ctdel); if(confirm('Vymazať kontakt '+(c?c.name:'')+'?')){ state.contacts=state.contacts.filter(x=>x.id!==t.dataset.ctdel); cloudDelete('contacts', t.dataset.ctdel); fillContactPicker(); renderContacts(); toast('Kontakt vymazaný'); } }
+    else if(t.dataset.coedit) openCompanyEditor(getCompany(t.dataset.coedit));
+    else if(t.dataset.codel) deleteCompany(t.dataset.codel);
+    else if(t.dataset.coactive){ state.activeCompanyId=t.dataset.coactive; state.scope=t.dataset.coactive; savePrefs(); fillCompanySwitcher(); fillCompanySelect(); renderCompanies(); toast('Aktívna firma: '+companyName(t.dataset.coactive)); }
+  });
+
+  $('new-contact-btn').onclick=()=>openContactEditor(null);
+  $('ct-save').onclick=saveContact;
+  $('ct-cancel').onclick=()=>$('contact-editor').style.display='none';
+
+  $('new-company-btn').onclick=()=>openCompanyEditor(null);
+  $('co-save').onclick=saveCompany;
+  $('co-cancel').onclick=()=>$('company-editor').style.display='none';
+  $('co-logo').onchange=e=>{ const f=e.target.files[0]; if(!f) return; const ed=state.editingCompanyId; imgBusy++; $('co-save').disabled=true; $('co-logo-busy').style.display='block';
+    downscaleImage(f,480,url=>{ $('co-logo-busy').style.display='none'; imgBusy=Math.max(0,imgBusy-1); if(imgBusy===0)$('co-save').disabled=false;
+      if(state.editingCompanyId!==ed) return; companyDraft.logo=url; refreshCompanyImagePreviews(); }); };
+  $('co-sig').onchange=e=>{ const f=e.target.files[0]; if(!f) return; const ed=state.editingCompanyId; imgBusy++; $('co-save').disabled=true; $('co-sig-busy').style.display='block';
+    downscaleImage(f,480,url=>{ $('co-sig-busy').style.display='none'; imgBusy=Math.max(0,imgBusy-1); if(imgBusy===0)$('co-save').disabled=false;
+      if(state.editingCompanyId!==ed) return; companyDraft.signature=url; refreshCompanyImagePreviews(); }); };
+  $('co-logo-clear').onclick=()=>{ companyDraft.logo=''; $('co-logo').value=''; refreshCompanyImagePreviews(); };
+  $('co-sig-clear').onclick=()=>{ companyDraft.signature=''; $('co-sig').value=''; refreshCompanyImagePreviews(); };
+
+  $('btn-export').onclick=exportData;
+  $('btn-import-trigger').onclick=()=>$('file-import').click();
+  $('file-import').onchange=e=>{ const f=e.target.files[0]; if(f) importData(f); e.target.value=''; };
+}
+
+/* ---------- auth ---------- */
+let authMode='signin';
+function setAuthMode(m){ authMode=m;
+  $('login-sub').textContent = m==='signin'?'Prihlás sa do svojho účtu':'Vytvor si nový účet';
+  $('login-btn').textContent = m==='signin'?'Prihlásiť sa':'Zaregistrovať sa';
+  $('login-switch').innerHTML = m==='signin' ? 'Nemáš účet? <a id="login-toggle">Zaregistruj sa</a>' : 'Už máš účet? <a id="login-toggle">Prihlás sa</a>';
+  $('login-toggle').onclick=()=>setAuthMode(m==='signin'?'signup':'signin');
+}
+function loginError(msg){ const e=$('login-err'); e.textContent=msg||''; e.style.display=msg?'block':'none'; }
+async function doAuth(){
+  const email=$('login-email').value.trim(), pw=$('login-password').value;
+  loginError(''); if(!email||!pw){ loginError('Zadaj e-mail aj heslo.'); return; }
+  $('login-btn').disabled=true;
+  try{
+    let res;
+    if(authMode==='signin') res=await sb.auth.signInWithPassword({email,password:pw});
+    else res=await sb.auth.signUp({email,password:pw});
+    if(res.error){ loginError(res.error.message); }
+    else if(authMode==='signup' && !res.data.session){ loginError('Účet vytvorený. Potvrď registráciu v e-maile a potom sa prihlás. (Potvrdenie e-mailu vieš vypnúť v Supabase → Authentication.)'); setAuthMode('signin'); }
+  }catch(err){ loginError('Chyba: '+(err.message||err)); }
+  finally{ $('login-btn').disabled=false; }
+}
+function showApp(show){
+  $('login-overlay').style.display=show?'none':'flex';
+  $('app-topbar').style.display=show?'flex':'none';
+  $('app-main').style.display=show?'block':'none';
+}
+function onSignedIn(session){
+  state.user=session.user; $('user-chip').textContent=session.user.email;
+  showApp(true);
+  loadAllFromCloud().then(()=>{
+    fillCompanySwitcher(); fillCompanySelect(); fillContactPicker();
+    showView('dashboard');
+  });
+}
+function onSignedOut(){
+  state.user=null; state.companies=[]; state.contacts=[]; state.invoices=[]; showApp(false);
+}
+function handleAuthEvent(event, session){
+  if(event==='SIGNED_OUT' || !session || !session.user){ onSignedOut(); return; }
+  // Ak už sme prihlásení, ide len o obnovu tokenu / návrat do okna (Alt+Tab) –
+  // NEnačítavaj dáta a NEmeň zobrazenie, nech sa nezahodí rozrobená faktúra.
+  if(state.user){ state.user=session.user; return; }
+  onSignedIn(session);
+}
+
+/* ---------- boot ---------- */
+function boot(){
+  bindEvents();
+  $('login-btn').onclick=doAuth;
+  $('login-password').addEventListener('keydown',e=>{ if(e.key==='Enter') doAuth(); });
+  $('logout-btn').onclick=async()=>{ if(sb) await sb.auth.signOut(); };
+  setAuthMode('signin');
+  showApp(false);
+  if(!SB_OK){
+    const c=$('login-config'); c.style.display='block';
+    c.innerHTML='⚠️ Appka ešte nie je prepojená so Supabase. Otvor súbor v editore a vlož <b>SUPABASE_URL</b> a <b>SUPABASE_ANON_KEY</b> (pozri komentár na začiatku súboru).';
+    $('login-btn').disabled=true; $('login-email').disabled=true; $('login-password').disabled=true; return;
+  }
+  if(!window.supabase){ loginError('Nepodarilo sa načítať knižnicu Supabase. Pri prvom načítaní treba pripojenie na internet.'); return; }
+  sb=window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  sb.auth.onAuthStateChange((event, session)=>{ setTimeout(()=>handleAuthEvent(event, session),0); });
+}
+boot();
+</script>
+</body>
+</html>
